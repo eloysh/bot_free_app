@@ -8,7 +8,43 @@ from fastapi.staticfiles import StaticFiles
 import httpx
 import aiosqlite
 from dotenv import load_dotenv
+from fastapi import Request
 
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+
+@app.post("/telegram/webhook/hook")
+async def telegram_webhook_hook(req: Request):
+    update = await req.json()
+    message = (update.get("message") or {})
+    text = (message.get("text") or "").strip()
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+
+    if not chat_id:
+        return {"ok": True}
+
+    # Ответ на /start
+    if text.startswith("/start"):
+        if not BOT_TOKEN:
+            raise HTTPException(status_code=500, detail="BOT_TOKEN не задан")
+        miniapp_url = PUBLIC_BASE_URL or "https://guurenko-ai.onrender.com"
+        payload = {
+            "chat_id": chat_id,
+            "text": "Привет! Открывай Mini App 👇",
+            "reply_markup": {
+                "inline_keyboard": [[
+                    {"text": "Открыть Mini App", "web_app": {"url": miniapp_url}}
+                ]]
+            }
+        }
+        async with httpx.AsyncClient(timeout=30) as client:
+            await client.post(
+                f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+                json=payload
+            )
+
+    return {"ok": True}
 load_dotenv()
 
 APIFREE_API_KEY = os.getenv("APIFREE_API_KEY", "")
