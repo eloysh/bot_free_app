@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Mini App: Chat / Фото / Видео / Музыка</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;margin:0;background:#0b0b0f;color:#fff}
+    header{padding:14px 16px;border-bottom:1px solid #232332;position:sticky;top:0;background:#0b0b0f}
+    .tabs{display:flex;gap:8px;padding:10px 12px;border-bottom:1px solid #232332;overflow:auto}
+    .tab{padding:10px 12px;border:1px solid #2a2a3a;border-radius:999px;cursor:pointer;white-space:nowrap}
+    .tab.active{background:#fff;color:#000}
+    .wrap{padding:14px 16px;max-width:920px;margin:0 auto}
+    textarea,input{width:100%;background:#11111a;border:1px solid #2a2a3a;color:#fff;border-radius:12px;padding:12px;font-size:16px}
+    button{background:#fff;color:#000;border:0;border-radius:12px;padding:12px 14px;font-size:16px;cursor:pointer;margin-top:10px}
+    .card{border:1px solid #2a2a3a;border-radius:14px;padding:12px;margin-top:12px;background:#101018}
+    .muted{color:#a8a8bb;font-size:13px}
+    a{color:#9ad}
+  </style>
+</head>
+<body>
+  <header>
+    <div style="font-weight:700">Mini App</div>
+    <div class="muted">Chat / Фото / Видео / Музыка</div>
+  </header>
+
+  <div class="tabs" id="tabs"></div>
+
+  <div class="wrap">
+    <div id="view"></div>
+  </div>
+
+<script>
+const tabs = [
+  {id:'chat', title:'Chat'},
+  {id:'image', title:'Фото'},
+  {id:'video', title:'Видео'},
+  {id:'music', title:'Музыка'},
+];
+
+const state = {active:'chat'};
+
+function el(tag, attrs={}, children=[]){
+  const n = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs)){
+    if (k === 'class') n.className = v;
+    else if (k === 'html') n.innerHTML = v;
+    else n.setAttribute(k,v);
+  }
+  for (const c of children) n.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  return n;
+}
+
+function renderTabs(){
+  const root = document.getElementById('tabs');
+  root.innerHTML = '';
+  tabs.forEach(t=>{
+    const b = el('div', {class:'tab' + (state.active===t.id?' active':'')}, [t.title]);
+    b.onclick = ()=>{ state.active=t.id; renderTabs(); renderView(); };
+    root.appendChild(b);
+  });
+}
+
+async function postJSON(url, body){
+  const res = await fetch(url, {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(()=>({error:'Invalid JSON response'}));
+  if (!res.ok) throw new Error(data?.detail || data?.error || ('HTTP '+res.status));
+  return data;
+}
+
+function renderView(){
+  const v = document.getElementById('view');
+  v.innerHTML = '';
+
+  if (state.active === 'chat'){
+    const ta = el('textarea', {rows:'5', placeholder:'Напиши сообщение…'});
+    const model = el('input', {placeholder:'Модель (пусто = DEFAULT_CHAT_MODEL)'});
+    const btn = el('button', {}, ['Отправить']);
+    const out = el('div', {class:'card', html:'<div class="muted">Ответ появится здесь</div>'});
+    btn.onclick = async ()=>{
+      out.innerHTML = '<div class="muted">Отправляю…</div>';
+      try{
+        const data = await postJSON('/api/chat', {message: ta.value, model: model.value || null});
+        out.innerHTML = '<div><b>Ответ:</b></div><div style="margin-top:8px;white-space:pre-wrap">'+(data.text||JSON.stringify(data,null,2))+'</div>';
+      }catch(e){
+        out.innerHTML = '<div style="color:#ffb4b4"><b>Ошибка:</b> '+e.message+'</div>';
+      }
+    };
+    v.append(el('div', {class:'card'}, [
+      el('div', {class:'muted'}, ['Чат (серверный API-роут, готов к подключению).']),
+      el('div', {style:'height:10px'}),
+      ta, el('div', {style:'height:10px'}), model, btn, out
+    ]));
+  }
+
+  if (state.active === 'image'){
+    const prompt = el('textarea', {rows:'5', placeholder:'Промпт для фото…'});
+    const model = el('input', {placeholder:'Модель (пусто = DEFAULT_IMAGE_MODEL)'});
+    const btn = el('button', {}, ['Сгенерировать']);
+    const out = el('div', {class:'card', html:'<div class="muted">Результат появится здесь</div>'});
+    btn.onclick = async ()=>{
+      out.innerHTML = '<div class="muted">Запускаю…</div>';
+      try{
+        const data = await postJSON('/api/image', {prompt: prompt.value, model: model.value || null});
+        const url = data.url ? `<div style="margin-top:8px"><a href="${data.url}" target="_blank">Открыть результат</a></div>` : '';
+        out.innerHTML = '<div><b>OK</b></div><pre style="white-space:pre-wrap">'+JSON.stringify(data,null,2)+'</pre>'+url;
+      }catch(e){ out.innerHTML = '<div style="color:#ffb4b4"><b>Ошибка:</b> '+e.message+'</div>'; }
+    };
+    v.append(el('div', {class:'card'}, [
+      el('div', {class:'muted'}, ['Фото (заготовка под Nano Banana Pro через Skycoding).']),
+      el('div', {style:'height:10px'}),
+      prompt, el('div', {style:'height:10px'}), model, btn, out
+    ]));
+  }
+
+  if (state.active === 'video'){
+    const prompt = el('textarea', {rows:'5', placeholder:'Промпт для видео…'});
+    const model = el('input', {placeholder:'Модель (пусто = DEFAULT_VIDEO_MODEL)'});
+    const btn = el('button', {}, ['Сгенерировать']);
+    const out = el('div', {class:'card', html:'<div class="muted">Результат появится здесь</div>'});
+    btn.onclick = async ()=>{
+      out.innerHTML = '<div class="muted">Запускаю…</div>';
+      try{
+        const data = await postJSON('/api/video', {prompt: prompt.value, model: model.value || null});
+        const url = data.url ? `<div style="margin-top:8px"><a href="${data.url}" target="_blank">Открыть результат</a></div>` : '';
+        out.innerHTML = '<div><b>OK</b></div><pre style="white-space:pre-wrap">'+JSON.stringify(data,null,2)+'</pre>'+url;
+      }catch(e){ out.innerHTML = '<div style="color:#ffb4b4"><b>Ошибка:</b> '+e.message+'</div>'; }
+    };
+    v.append(el('div', {class:'card'}, [
+      el('div', {class:'muted'}, ['Видео (заготовка под image-to-video через Skycoding).']),
+      el('div', {style:'height:10px'}),
+      prompt, el('div', {style:'height:10px'}), model, btn, out
+    ]));
+  }
+
+  if (state.active === 'music'){
+    const lyrics = el('textarea', {rows:'6', placeholder:'Текст песни (lyrics)…'});
+    const style = el('input', {placeholder:'Стиль (например: pop, cinematic, edm)…'});
+    const btn = el('button', {}, ['Сгенерировать']);
+    const out = el('div', {class:'card', html:'<div class="muted">Результат появится здесь</div>'});
+    btn.onclick = async ()=>{
+      out.innerHTML = '<div class="muted">Запускаю…</div>';
+      try{
+        const data = await postJSON('/api/music', {lyrics: lyrics.value, style: style.value || null});
+        const url = data.url ? `<div style="margin-top:8px"><a href="${data.url}" target="_blank">Открыть результат</a></div>` : '';
+        out.innerHTML = '<div><b>OK</b></div><pre style="white-space:pre-wrap">'+JSON.stringify(data,null,2)+'</pre>'+url;
+      }catch(e){ out.innerHTML = '<div style="color:#ffb4b4"><b>Ошибка:</b> '+e.message+'</div>'; }
+    };
+    v.append(el('div', {class:'card'}, [
+      el('div', {class:'muted'}, ['Музыка (заготовка под Mureka V8; отправку в Telegram делаем как Document на стороне бота).']),
+      el('div', {style:'height:10px'}),
+      lyrics, el('div', {style:'height:10px'}), style, btn, out
+    ]));
+  }
+}
+
+renderTabs();
+renderView();
+</script>
+</body>
+</html>
