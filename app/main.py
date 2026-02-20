@@ -2,51 +2,16 @@ import os
 import json
 from typing import Optional, Dict, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 import aiosqlite
 from dotenv import load_dotenv
-from fastapi import Request
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
-
-@app.post("/telegram/webhook/hook")
-async def telegram_webhook_hook(req: Request):
-    update = await req.json()
-    message = (update.get("message") or {})
-    text = (message.get("text") or "").strip()
-    chat = message.get("chat") or {}
-    chat_id = chat.get("id")
-
-    if not chat_id:
-        return {"ok": True}
-
-    # Ответ на /start
-    if text.startswith("/start"):
-        if not BOT_TOKEN:
-            raise HTTPException(status_code=500, detail="BOT_TOKEN не задан")
-        miniapp_url = PUBLIC_BASE_URL or "https://guurenko-ai.onrender.com"
-        payload = {
-            "chat_id": chat_id,
-            "text": "Привет! Открывай Mini App 👇",
-            "reply_markup": {
-                "inline_keyboard": [[
-                    {"text": "Открыть Mini App", "web_app": {"url": miniapp_url}}
-                ]]
-            }
-        }
-        async with httpx.AsyncClient(timeout=30) as client:
-            await client.post(
-                f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-                json=payload
-            )
-
-    return {"ok": True}
 load_dotenv()
 
+# --- ENV ---
 APIFREE_API_KEY = os.getenv("APIFREE_API_KEY", "")
 APIFREE_BASE_URL = os.getenv("APIFREE_BASE_URL", "https://api.skycoding.ai").rstrip("/")
 APIFREE_HTTP_TIMEOUT_SEC = int(os.getenv("APIFREE_HTTP_TIMEOUT_SEC", "180"))
@@ -63,9 +28,15 @@ DEFAULT_VIDEO_MODEL = os.getenv("DEFAULT_VIDEO_MODEL", "klingai/kling-v2.6/pro/i
 
 DB_PATH = os.getenv("DB_PATH", "/var/data/app.db")
 
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")  # например https://guurenko-ai.onrender.com
+
+# --- APP ---
 app = FastAPI(title="Mini App Backend", version="1.0.0")
 app.mount("/static", StaticFiles(directory="web"), name="static")
 
+
+# --- DB ---
 async def init_db():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     async with aiosqlite.connect(DB_PATH) as db:
@@ -92,6 +63,7 @@ async def init_db():
         """)
         await db.commit()
 
+
 async def log(level: str, message: str, meta: Optional[Dict[str, Any]] = None):
     try:
         async with aiosqlite.connect(DB_PATH) as db:
@@ -103,6 +75,8 @@ async def log(level: str, message: str, meta: Optional[Dict[str, Any]] = None):
     except Exception:
         pass
 
+
+# --- API FREE ---
 async def apifree_post(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     if not APIFREE_API_KEY:
         raise HTTPException(status_code=500, detail="APIFREE_API_KEY не задан")
@@ -124,20 +98,68 @@ async def apifree_post(endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]
 
     return data
 
+
+# --- STARTUP ---
 @app.on_event("startup")
 async def _startup():
     await init_db()
     await log("info", "startup", {"db": DB_PATH, "base_url": APIFREE_BASE_URL})
 
+
+# --- HEALTH ---
 @app.get("/health")
 async def health():
     return "OK"
 
+
+# --- HOME UI ---
 @app.get("/", response_class=HTMLResponse)
 async def home():
     with open(os.path.join("web", "index.html"), "r", encoding="utf-8") as f:
         return f.read()
 
+
+# --- TELEGRAM WEBHOOK (тот путь, который уже дергает Telegram) ---
+@app.post("/telegram/webhook/hook")
+async def telegram_webhook_hook(req: Request):
+    update = await req.json()
+
+    message = update.get("message") or update.get("edited_message") or {}
+    text = (message.get("text") or "").strip()
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+
+    # Telegram может слать разные апдейты, без message — просто ок
+    if not chat_id:
+        return {"ok": True}
+
+    # Ответ на /start
+    if text.startswith("/start"):
+        if not BOT_TOKEN:
+            raise HTTPException(status_code=500, detail="BOT_TOKEN не задан")
+
+        miniapp_url = PUBLIC_BASE_URL or "https://guurenko-ai.onrender.com"
+
+        payload = {
+            "chat_id": chat_id,
+            "text": "Привет! Открывай Mini App 👇",
+            "reply_markup": {
+                "inline_keyboard": [[
+                    {"text": "Открыть Mini App", "web_app": {"url": miniapp_url}}
+                ]]
+            }
+        }
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            await client.post(
+                f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+                json=payload
+            )
+
+    return {"ok": True}
+
+
+# --- API: CHAT ---
 @app.post("/api/chat")
 async def api_chat(body: Dict[str, Any]):
     message = (body or {}).get("message", "")
@@ -152,14 +174,16 @@ async def api_chat(body: Dict[str, Any]):
     payload = {"model": model, "messages": [{"role": "user", "content": message}]}
     data = await apifree_post("/v1/chat/completions", payload)
 
-    text = None
+    text_out = None
     try:
-        text = data["choices"][0]["message"]["content"]
+        text_out = data["choices"][0]["message"]["content"]
     except Exception:
         pass
 
-    return {"model": model, "text": text, "raw": data}
+    return {"model": model, "text": text_out, "raw": data}
 
+
+# --- API: IMAGE ---
 @app.post("/api/image")
 async def api_image(body: Dict[str, Any]):
     prompt = (body or {}).get("prompt", "")
@@ -174,8 +198,11 @@ async def api_image(body: Dict[str, Any]):
     if isinstance(create.get("data"), list) and create["data"]:
         url = create["data"][0].get("url")
     url = create.get("url") or url
+
     return {"model": model, "url": url, "raw": create}
 
+
+# --- API: VIDEO ---
 @app.post("/api/video")
 async def api_video(body: Dict[str, Any]):
     prompt = (body or {}).get("prompt", "")
@@ -186,8 +213,11 @@ async def api_video(body: Dict[str, Any]):
     create_payload = {"model": model, "prompt": prompt}
     create = await apifree_post("/v1/videos/generations", create_payload)
     url = create.get("url")
+
     return {"model": model, "url": url, "raw": create}
 
+
+# --- API: MUSIC ---
 @app.post("/api/music")
 async def api_music(body: Dict[str, Any]):
     lyrics = (body or {}).get("lyrics", "")
@@ -201,4 +231,5 @@ async def api_music(body: Dict[str, Any]):
 
     data = await apifree_post("/v1/music/generations", payload)
     url = data.get("url")
+
     return {"url": url, "raw": data}
