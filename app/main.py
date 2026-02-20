@@ -3,7 +3,7 @@ import json
 from typing import Optional, Dict, Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 import aiosqlite
@@ -29,11 +29,18 @@ DEFAULT_VIDEO_MODEL = os.getenv("DEFAULT_VIDEO_MODEL", "klingai/kling-v2.6/pro/i
 DB_PATH = os.getenv("DB_PATH", "/var/data/app.db")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")  # например https://guurenko-ai.onrender.com
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://guurenko-ai.onrender.com").rstrip("/")
+
 
 # --- APP ---
 app = FastAPI(title="Mini App Backend", version="1.0.0")
 app.mount("/static", StaticFiles(directory="web"), name="static")
+
+
+# --- helpers ---
+def read_index_html() -> str:
+    with open(os.path.join("web", "index.html"), "r", encoding="utf-8") as f:
+        return f.read()
 
 
 # --- DB ---
@@ -112,14 +119,26 @@ async def health():
     return "OK"
 
 
-# --- HOME UI ---
+# --- UI routes ---
 @app.get("/", response_class=HTMLResponse)
 async def home():
-    with open(os.path.join("web", "index.html"), "r", encoding="utf-8") as f:
-        return f.read()
+    return read_index_html()
 
 
-# --- TELEGRAM WEBHOOK (тот путь, который уже дергает Telegram) ---
+# алиас, чтобы Telegram не ловил 404 на /webapp/
+@app.get("/webapp/", response_class=HTMLResponse)
+async def webapp():
+    return read_index_html()
+
+
+# favicon (чтобы не было 404)
+@app.get("/favicon.ico")
+async def favicon():
+    # если нет иконки — просто редирект на static (можешь потом добавить файл)
+    return RedirectResponse(url="/static/favicon.ico")
+
+
+# --- TELEGRAM WEBHOOK ---
 @app.post("/telegram/webhook/hook")
 async def telegram_webhook_hook(req: Request):
     update = await req.json()
@@ -129,16 +148,15 @@ async def telegram_webhook_hook(req: Request):
     chat = message.get("chat") or {}
     chat_id = chat.get("id")
 
-    # Telegram может слать разные апдейты, без message — просто ок
     if not chat_id:
         return {"ok": True}
 
-    # Ответ на /start
+    # /start
     if text.startswith("/start"):
         if not BOT_TOKEN:
             raise HTTPException(status_code=500, detail="BOT_TOKEN не задан")
 
-        miniapp_url = PUBLIC_BASE_URL or "https://guurenko-ai.onrender.com"
+        miniapp_url = PUBLIC_BASE_URL  # важно: именно твой домен Render
 
         payload = {
             "chat_id": chat_id,
@@ -212,8 +230,8 @@ async def api_video(body: Dict[str, Any]):
 
     create_payload = {"model": model, "prompt": prompt}
     create = await apifree_post("/v1/videos/generations", create_payload)
-    url = create.get("url")
 
+    url = create.get("url")
     return {"model": model, "url": url, "raw": create}
 
 
@@ -231,5 +249,4 @@ async def api_music(body: Dict[str, Any]):
 
     data = await apifree_post("/v1/music/generations", payload)
     url = data.get("url")
-
     return {"url": url, "raw": data}
